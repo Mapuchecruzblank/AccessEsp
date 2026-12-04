@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Historial de accesos · AccessESP</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+:root{
+  --bg:#e9edf1; --surface:#fbfcfd; --ink:#16212b; --muted:#5d6b78; --line:#cfd7de;
+  --accent:#0b5fff; --accent-ink:#ffffff; --ok:#12805c; --warn:#b4540a; --bad:#b3261e;
+  --sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#10161c; --surface:#18212a; --ink:#e7edf2; --muted:#93a2b0; --line:#2b3947;
+        --accent:#5b93ff; --accent-ink:#0b1220; --ok:#4cc79c; --warn:#f0a15a; --bad:#ff7b72;}
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;padding:24px 16px 48px}
+.wrap{max-width:980px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:20px}
+h1{font-size:1.35rem;margin:0;font-weight:700;letter-spacing:-.01em}
+.status{display:inline-flex;align-items:center;gap:8px;font-size:.875rem;color:var(--muted);
+  background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}
+.status[data-s="on"] .dot{background:var(--ok)}
+.status[data-s="wait"] .dot{background:var(--warn)}
+
+.last{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:28px 28px 24px;margin-bottom:16px}
+.last .lbl{color:var(--muted);font-size:.9rem;margin:0 0 6px}
+.last .uid{font-family:var(--mono);font-weight:600;font-size:clamp(1.9rem,6vw,3.2rem);letter-spacing:.04em;line-height:1.1;margin:0;word-break:break-all}
+.last .when{margin:10px 0 0;color:var(--muted);font-size:1rem}
+.last.flash{animation:flash 1.2s ease-out}
+@keyframes flash{from{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 55%,transparent);border-color:var(--accent)}to{box-shadow:0 0 0 0 transparent}}
+
+.stats{display:flex;flex-wrap:wrap;gap:24px;margin:0 0 16px;padding:0 4px;color:var(--muted);font-size:.9rem}
+.stats b{color:var(--ink);font-size:1.05rem;margin-right:4px;font-variant-numeric:tabular-nums}
+
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.tools input[type=search]{flex:1 1 220px}
+input,button{font:inherit;color:var(--ink)}
+input{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:0}
+button{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:500}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.tablebox{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:680px}
+th,td{text-align:left;padding:12px 16px;border-bottom:1px solid var(--line)}
+th{font-size:.85rem;font-weight:600;color:var(--muted);background:color-mix(in srgb,var(--line) 25%,transparent)}
+tbody tr:last-child td{border-bottom:0}
+td.n{color:var(--muted);width:64px;font-variant-numeric:tabular-nums}
+td.id{font-family:var(--mono);font-weight:600;letter-spacing:.03em}
+td.t{font-variant-numeric:tabular-nums}
+tr.new td{animation:rowin 1.4s ease-out}
+@keyframes rowin{from{background:color-mix(in srgb,var(--accent) 22%,transparent)}to{background:transparent}}
+.ok{color:var(--ok);font-weight:600}
+.bad{color:var(--bad);font-weight:600}
+.empty{padding:36px 16px;text-align:center;color:var(--muted)}
+
+details{margin-top:20px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+summary{cursor:pointer;font-weight:600}
+.cfg{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:14px}
+.cfg label{display:flex;flex-direction:column;gap:4px;font-size:.875rem;color:var(--muted)}
+.cfg input{color:var(--ink)}
+.cfg .row{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.hint{font-size:.85rem;color:var(--muted);margin:0}
+select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+.ov{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;padding:24px 16px 48px;display:none}
+.ov.open{display:block}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:16px}
+h2{font-size:1.2rem;margin:0;font-weight:700}
+.msg{min-height:1.5em;margin:0 0 12px;font-size:.9rem;color:var(--muted)}
+.msg.err{color:var(--bad)}
+.ov td input[type=text]{width:100%}
+.ov td.act{white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.last.flash,tr.new td{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Historial de accesos</h1>
+    <span class="status" id="status" data-s="off"><span class="dot"></span><span id="statusText">Desconectado</span></span>
+  </header>
+
+  <section class="last" id="last" aria-live="polite">
+    <p class="lbl">Última tarjeta leída</p>
+    <p class="uid" id="lastUid">—</p>
+    <p class="when" id="lastWhen">Acerca una tarjeta al lector para ver la lectura aquí.</p>
+  </section>
+
+  <p class="stats">
+    <span><b id="stTotal">0</b>lecturas guardadas</span>
+    <span><b id="stToday">0</b>hoy</span>
+    <span><b id="stUnique">0</b>tarjetas distintas</span>
+  </p>
+
+  <div class="tools">
+    <input type="search" id="filter" placeholder="Buscar por ID, fecha u hora" aria-label="Buscar en el historial">
+    <button id="btnAcc">Configurar accesos</button>
+    <button id="btnCsv">Exportar CSV</button>
+    <button id="btnClear">Borrar historial</button>
+  </div>
+
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>N.º</th><th>Fecha</th><th>Hora</th><th>ID de tarjeta</th><th>Estado</th><th>Usuario</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty">Aún no hay lecturas. Cuando el ESP32 publique una tarjeta, aparecerá aquí.</div>
+  </div>
+
+  <details id="cfgBox">
+    <summary>Conexión MQTT</summary>
+    <div class="cfg">
+      <label>Broker (WebSockets)
+        <input id="cfgUrl" value="ws://52.206.176.102:8083/mqtt" spellcheck="false">
+      </label>
+      <label>Tema (topic) de las lecturas
+        <input id="cfgTopic" value="laboratorio/puerta1/eventos" spellcheck="false">
+      </label>
+      <label>Tema base de configuración
+        <input id="cfgBase" value="laboratorio/puerta1/config" spellcheck="false">
+      </label>
+      <label>Usuario (opcional)
+        <input id="cfgUser" autocomplete="off">
+      </label>
+      <label>Contraseña (opcional)
+        <input id="cfgPass" type="password" autocomplete="off">
+      </label>
+      <div class="row">
+        <button class="primary" id="btnConnect">Guardar y conectar</button>
+        <button id="btnDemo">Simular una lectura</button>
+      </div>
+      <p class="hint" style="grid-column:1/-1">
+        El navegador no habla MQTT puro: usa el puerto WebSockets del broker (en EMQX, 8083 con la ruta /mqtt). Se suscribe al tema que publica el servidor Python con el resultado de cada lectura.
+        La hora se toma de este computador en el momento en que llega el mensaje.
+        Si EMQX tiene autenticación, ingresa aquí un usuario creado para el dashboard.
+      </p>
+    </div>
+  </details>
+</div>
+
+<div class="ov" id="ov" role="dialog" aria-modal="true" aria-labelledby="ovTitle">
+  <div class="wrap">
+    <div class="bar">
+      <h2 id="ovTitle">Configurar accesos</h2>
+      <span><button class="primary" id="btnAdd">Añadir tag</button> <button id="btnClose">Cerrar</button></span>
+    </div>
+    <p class="msg" id="accMsg" aria-live="polite"></p>
+    <div id="viewList" class="tablebox">
+      <table style="min-width:640px">
+        <thead><tr><th>ID de tarjeta</th><th>Nombre</th><th>Acceso</th><th></th></tr></thead>
+        <tbody id="accRows"></tbody>
+      </table>
+      <div class="empty" id="accEmpty">Cargando…</div>
+    </div>
+    <div id="viewAdd" hidden>
+      <section class="last">
+        <p class="lbl" id="addLbl">Acerca el NTAG al lector para registrarlo</p>
+        <p class="uid" id="addUid">…</p>
+        <div class="cfg">
+          <label>Nombre<input id="addName" maxlength="100" autocomplete="off"></label>
+          <label>Acceso<select id="addAcc"><option value="1">Concedido</option><option value="0">Denegado</option></select></label>
+          <div class="row"><button class="primary" id="addSave" disabled>Registrar</button><button id="addCancel">Cancelar</button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const LS_CFG = "accessesp.cfg", LS_LOG = "accessesp.log", MAX = 500;
+
+  // ---------- almacenamiento (con respaldo si el navegador lo bloquea) ----------
+  const mem = {};
+  const store = {
+    get(k){ try{ return localStorage.getItem(k); }catch(e){ return mem[k] ?? null; } },
+    set(k,v){ try{ localStorage.setItem(k,v); }catch(e){ mem[k]=v; } }
+  };
+  let cfg = Object.assign({url:"ws://52.206.176.102:8083/mqtt", topic:"laboratorio/puerta1/eventos", user:"", pass:"", base:"laboratorio/puerta1/config"},
+                          JSON.parse(store.get(LS_CFG) || "{}"));
+  let log = JSON.parse(store.get(LS_LOG) || "[]");   // [{ts: ms, uid: "AB:CD:.."}] más nuevo primero
+
+  $("cfgUrl").value = cfg.url; $("cfgTopic").value = cfg.topic;
+  $("cfgBase").value = cfg.base; $("cfgUser").value = cfg.user; $("cfgPass").value = cfg.pass;
+
+  // ---------- utilidades ----------
+  const fDate = ts => new Date(ts).toLocaleDateString("es-CL",{day:"2-digit",month:"2-digit",year:"numeric"});
+  const fTime = ts => new Date(ts).toLocaleTimeString("es-CL",{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
+  const esc = s => String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+  function parseMsg(payload){
+    const raw = payload.toString().trim();
+    if(!raw) return null;
+    try{
+      const j = JSON.parse(raw);
+      if(j && typeof j === "object"){
+        const v = j.uid ?? j.id ?? j.card ?? j.tarjeta ?? j.rfid ?? j.UID;
+        if(v === undefined) return null;
+        return {uid:String(v).toUpperCase(), acceso:(typeof j.acceso==="boolean"?j.acceso:undefined), usuario:j.usuario, motivo:j.motivo};
+      }
+    }catch(e){}
+    return {uid:raw.toUpperCase()};
+  }
+
+  // ---------- render ----------
+  function render(newTs){
+    const q = $("filter").value.trim().toLowerCase();
+    const list = q ? log.filter(e => (e.uid+" "+fDate(e.ts)+" "+fTime(e.ts)+" "+(e.usuario||"")).toLowerCase().includes(q)) : log;
+    $("rows").innerHTML = list.slice(0,MAX).map((e,i)=>
+      `<tr class="${e.ts===newTs?'new':''}"><td class="n">${log.length - log.indexOf(e)}</td>
+       <td class="t">${fDate(e.ts)}</td><td class="t">${fTime(e.ts)}</td><td class="id">${esc(e.uid)}</td><td class="${e.acceso===true?'ok':e.acceso===false?'bad':''}">${e.acceso===true?"Concedido":e.acceso===false?"Denegado":"—"}</td><td>${esc(e.usuario||"—")}</td></tr>`).join("");
+    $("empty").style.display = list.length ? "none" : "block";
+    $("empty").textContent = log.length ? "Ninguna lectura coincide con la búsqueda." :
+      "Aún no hay lecturas. Cuando el ESP32 publique una tarjeta, aparecerá aquí.";
+
+    const today = fDate(Date.now());
+    $("stTotal").textContent = log.length;
+    $("stToday").textContent = log.filter(e=>fDate(e.ts)===today).length;
+    $("stUnique").textContent = new Set(log.map(e=>e.uid)).size;
+
+    if(log[0]){ $("lastUid").textContent = log[0].uid;
+      $("lastWhen").textContent = fDate(log[0].ts)+" a las "+fTime(log[0].ts)+(log[0].acceso===true?" · Acceso concedido":log[0].acceso===false?" · Acceso denegado":"")+(log[0].usuario&&log[0].usuario!=="Desconocido"?" · "+log[0].usuario:""); }
+    else { $("lastUid").textContent = "—"; $("lastWhen").textContent = "Acerca una tarjeta al lector para ver la lectura aquí."; }
+  }
+
+  function addScan(m){
+    const ts = Date.now();
+    log.unshift({ts, uid:m.uid, acceso:m.acceso, usuario:m.usuario, motivo:m.motivo});
+    if(log.length > MAX) log.length = MAX;
+    store.set(LS_LOG, JSON.stringify(log));
+    render(ts);
+    const box = $("last"); box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash");
+  }
+
+  // ---------- MQTT ----------
+  let client = null;
+  function setStatus(s, text){ $("status").dataset.s = s; $("statusText").textContent = text; }
+
+  function connect(){
+    if(client){ try{ client.end(true); }catch(e){} client = null; }
+    if(typeof mqtt === "undefined"){ setStatus("off","No se pudo cargar la librería MQTT (¿hay internet?)"); return; }
+    setStatus("wait","Conectando…");
+    const opts = {reconnectPeriod:3000, connectTimeout:8000, clientId:"dash_"+Math.random().toString(16).slice(2,8)};
+    if(cfg.user){ opts.username = cfg.user; opts.password = cfg.pass; }
+    try{ client = mqtt.connect(cfg.url, opts); }
+    catch(e){ setStatus("off","URL del broker no válida"); return; }
+
+    client.on("connect", ()=>{
+      client.subscribe([cfg.topic, baseT()+"/lista"], err => setStatus(err ? "off" : "on",
+        err ? "Conectado, pero falló la suscripción" : "Conectado · "+cfg.topic));
+    });
+    client.on("reconnect", ()=> setStatus("wait","Reconectando…"));
+    client.on("close",     ()=> setStatus("off","Desconectado"));
+    client.on("error",     ()=> setStatus("off","Error de conexión con el broker"));
+    client.on("message", (t, payload)=>{
+      if(t === baseT()+"/lista"){ onLista(payload); return; }
+      const m = parseMsg(payload); if(m){ addScan(m); if(addMode && !addUid) onAddScan(m); }
+    });
+  }
+
+  // ---------- configurar accesos ----------
+  const norm = s => String(s).replace(/[^0-9a-f]/gi,"").toUpperCase();
+  const baseT = () => (cfg.base || "laboratorio/puerta1/config").replace(/\/+$/,"");
+  let tags = null, ovOpen = false, addMode = false, addUid = null, waiting = false, tmr = null;
+
+  function accMsg(t, err){ $("accMsg").textContent = t; $("accMsg").className = "msg" + (err ? " err" : ""); }
+  function pub(sub, obj){
+    if(!client || !client.connected){ accMsg("Sin conexión con el broker.", true); return false; }
+    client.publish(baseT()+"/"+sub, JSON.stringify(obj), {qos:1});
+    return true;
+  }
+  function esperar(txt){
+    waiting = true; accMsg(txt); clearTimeout(tmr);
+    tmr = setTimeout(()=>{ if(waiting){ waiting = false; accMsg("El servidor no respondió. Revisa que el script de Python tenga activo el módulo de configuración.", true); renderTags(); } }, 6000);
+  }
+  function renderTags(){
+    const l = tags || [];
+    $("accRows").innerHTML = l.map((t,i)=>
+      `<tr data-i="${i}"><td class="id">${esc(t.uid)}</td>
+       <td><input type="text" class="nm" maxlength="100" value="${esc(t.usuario)}" aria-label="Nombre"></td>
+       <td><select class="ac" aria-label="Acceso"><option value="1"${t.acceso?" selected":""}>Concedido</option><option value="0"${t.acceso?"":" selected"}>Denegado</option></select></td>
+       <td class="act"><button class="sv primary">Guardar</button> <button class="dl">Eliminar</button></td></tr>`).join("");
+    $("accEmpty").style.display = l.length ? "none" : "block";
+    $("accEmpty").textContent = tags === null ? "Cargando…" : "No hay tags registrados.";
+  }
+  function pedirLista(){ tags = null; renderTags(); esperar("Cargando lista desde el servidor…"); pub("listar", {}); }
+  function onLista(payload){
+    let a; try{ a = JSON.parse(payload.toString()); }catch(e){ return; }
+    if(!Array.isArray(a)) return;
+    tags = a.map(x=>({uid:String(x.uid), usuario:x.usuario||"", acceso:!!x.acceso}));
+    renderTags();
+    if(!ovOpen) return;
+    const hizo = waiting && tags !== null;
+    if(addMode && waiting) showAdd(false);
+    if(hizo && $("accMsg").textContent.indexOf("Cargando") !== 0) accMsg("Listo: el servidor confirmó el cambio.");
+    else accMsg(tags.length + " tags registrados.");
+    waiting = false; clearTimeout(tmr);
+  }
+  function showAdd(on){
+    addMode = on; addUid = null;
+    $("viewList").hidden = on; $("viewAdd").hidden = !on;
+    if(on){ $("addUid").textContent = "…"; $("addLbl").textContent = "Acerca el NTAG al lector para registrarlo";
+            $("addName").value = ""; $("addSave").disabled = true; accMsg("Esperando lectura del tag…"); }
+  }
+  function onAddScan(m){
+    const ex = (tags||[]).find(t => norm(t.uid) === norm(m.uid));
+    if(ex){ showAdd(false); accMsg("Ese tag ya está registrado a nombre de «"+(ex.usuario||"sin nombre")+"». Puedes editarlo aquí.", true); return; }
+    addUid = m.uid; $("addUid").textContent = m.uid; $("addLbl").textContent = "Tag leído";
+    $("addSave").disabled = false; $("addName").focus(); accMsg("Escribe un nombre y elige su acceso.");
+  }
+  $("btnAcc").onclick = ()=>{ $("ov").classList.add("open"); ovOpen = true; showAdd(false); pedirLista(); };
+  $("btnClose").onclick = ()=>{ $("ov").classList.remove("open"); ovOpen = false; showAdd(false); };
+  $("btnAdd").onclick = ()=> showAdd(true);
+  $("addCancel").onclick = ()=>{ showAdd(false); accMsg(tags ? tags.length+" tags registrados." : ""); };
+  $("addSave").onclick = ()=>{
+    const nombre = $("addName").value.trim();
+    if(!addUid) return;
+    if(!nombre){ accMsg("Escribe un nombre para el tag.", true); $("addName").focus(); return; }
+    if(pub("actualizar", {accion:"guardar", uid:addUid, usuario:nombre, acceso:$("addAcc").value==="1"})) esperar("Registrando…");
+  };
+  $("accRows").onclick = e=>{
+    const tr = e.target.closest("tr"); if(!tr) return;
+    const t = tags[+tr.dataset.i];
+    if(e.target.classList.contains("sv")){
+      const nombre = tr.querySelector(".nm").value.trim();
+      if(!nombre){ accMsg("El nombre no puede estar vacío.", true); return; }
+      if(pub("actualizar", {accion:"guardar", uid:t.uid, usuario:nombre, acceso:tr.querySelector(".ac").value==="1"})) esperar("Guardando…");
+    } else if(e.target.classList.contains("dl")){
+      if(confirm("¿Eliminar el tag "+t.uid+"? No se puede deshacer.") && pub("actualizar", {accion:"eliminar", uid:t.uid})) esperar("Eliminando…");
+    }
+  };
+  document.addEventListener("keydown", e=>{ if(e.key === "Escape" && ovOpen) $("btnClose").onclick(); });
+
+  // ---------- eventos ----------
+  $("btnConnect").onclick = ()=>{
+    cfg = {url:$("cfgUrl").value.trim(), topic:$("cfgTopic").value.trim(),
+           user:$("cfgUser").value, pass:$("cfgPass").value, base:$("cfgBase").value.trim()};
+    store.set(LS_CFG, JSON.stringify(cfg));
+    connect();
+  };
+  $("btnDemo").onclick = ()=>{
+    const hex = ()=>Math.floor(Math.random()*256).toString(16).padStart(2,"0").toUpperCase();
+    const ok = Math.random() > .4;
+    addScan({uid:[hex(),hex(),hex(),hex()].join(" "), acceso:ok, usuario: ok ? "Profesor X (profesor)" : "Desconocido", motivo: ok ? "Acceso autorizado" : "UID no registrado"});
+  };
+  $("filter").oninput = ()=>render();
+  $("btnClear").onclick = ()=>{
+    if(!log.length) return;
+    if(confirm("¿Borrar todo el historial de este navegador? No se puede deshacer.")){
+      log = []; store.set(LS_LOG,"[]"); render();
+    }
+  };
+  $("btnCsv").onclick = ()=>{
+    if(!log.length) return;
+    const lines = ["fecha,hora,id_tarjeta,estado,usuario"].concat(log.map(e=>`${fDate(e.ts)},${fTime(e.ts)},"${e.uid}",${e.acceso===true?"concedido":e.acceso===false?"denegado":""},"${(e.usuario||"").replace(/"/g,"")}"`));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff"+lines.join("\n")],{type:"text/csv;charset=utf-8"}));
+    a.download = "historial_accesos.csv"; a.click(); URL.revokeObjectURL(a.href);
+  };
+
+  render();
+  connect();
+})();
+</script>
+</body>
+</html>
